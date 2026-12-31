@@ -1,4 +1,4 @@
-name: Buat APK
+name: apk
 on:
   push:
     branches: [main, master]
