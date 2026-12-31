@@ -1,0 +1,241 @@
+<!DOCTYPE html>
+<html lang="id">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no">
+<title>Bola Suara</title>
+<style>
+*{box-sizing:border-box;margin:0;padding:0;-webkit-tap-highlight-color:transparent;user-select:none;-webkit-user-select:none}
+html,body{height:100%;overflow:hidden;background:#111;font-family:"Comic Sans MS","Comic Neue",system-ui,sans-serif}
+#app{position:relative;max-width:480px;height:100%;margin:auto;overflow:hidden;background:#cfe0f5}
+canvas{display:block;width:100%;height:100%;touch-action:none}
+.layar{position:absolute;inset:0;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:16px;padding:24px;text-align:center;background:linear-gradient(#bfe0ff,#fff3d6)}
+.kartu{background:rgba(0,0,0,.6);color:#fff}
+.hidden{display:none}
+h1{font-size:44px;color:#e0408a;text-shadow:2px 2px 0 #fff}
+h2{font-size:32px}
+button{font-size:22px;font-weight:bold;font-family:inherit;border:0;border-radius:20px;padding:16px;width:100%;max-width:300px;color:#fff;background:#2b9fe0;box-shadow:0 5px 0 rgba(0,0,0,.25);cursor:pointer}
+button.pink{background:#e0408a}
+button small{display:block;font-size:14px;font-weight:normal}
+label{font-size:15px;width:100%;max-width:300px}
+input{width:100%}
+.ikon{position:absolute;top:12px;width:56px;height:56px;padding:0;border-radius:50%;background:#fff;font-size:28px}
+#btnHome{left:12px}#btnBantu{right:12px}
+</style>
+</head>
+<body>
+<div id="app">
+  <canvas id="c"></canvas>
+  <button class="ikon hidden" id="btnHome" aria-label="Menu utama">🏠</button>
+  <button class="ikon hidden" id="btnBantu" aria-label="Dengarkan">💡</button>
+
+  <div class="layar" id="menu">
+    <h1>🎤 Bola Suara</h1>
+    <p>Bersuaralah agar bola naik dan masuk ke lubang!<br>Pelan = rendah, keras = tinggi.</p>
+    <button id="mNada">🎵 Tangga Nada<small>Do Re Mi Fa Sol La Si Do</small></button>
+    <button class="pink" id="mAngka">🔢 Angka<small>Satu sampai Sepuluh</small></button>
+    <label>Kepekaan mikrofon
+      <input type="range" id="peka" min="0.5" max="3" step="0.1" value="1.3">
+    </label>
+  </div>
+
+  <div class="layar kartu hidden" id="akhir">
+    <h2 id="judul"></h2>
+    <p id="info"></p>
+    <button id="ulang">Main Lagi</button>
+    <button class="pink" id="keMenu">Menu Utama</button>
+  </div>
+</div>
+
+<script>
+const $ = id => document.getElementById(id);
+const cv = $('c'), x = cv.getContext('2d');
+const MODE = {
+  nada:  {teks:['Do','Re','Mi','Fa','Sol','La','Si','Do'], tinggi:[.12,.22,.32,.42,.52,.62,.72,.82]},
+  angka: {teks:['Satu','Dua','Tiga','Empat','Lima','Enam','Tujuh','Delapan','Sembilan','Sepuluh'],
+          tinggi:[.25,.45,.65,.35,.75,.2,.55,.8,.4,.6]}
+};
+let W, H, mode='nada', jalan=false, i=0, nyawa=3, waktu=0, dinding=0, bola=0, level=0;
+let audio, analyser, data, pakaiSentuh=false, sentuh=false, bisuSampai=0, kebal=0, pesan='', pesanSampai=0, lalu=0;
+
+function ukur(){
+  const r = cv.getBoundingClientRect(), d = window.devicePixelRatio || 1;
+  W = r.width; H = r.height; cv.width = W*d; cv.height = H*d; x.setTransform(d,0,0,d,0,0);
+}
+addEventListener('resize', ukur); ukur();
+
+async function siapMik(){
+  if (analyser) { await audio.resume(); return; }
+  try {
+    audio = new (window.AudioContext || window.webkitAudioContext)();
+    const s = await navigator.mediaDevices.getUserMedia({audio:{echoCancellation:false,noiseSuppression:false,autoGainControl:false}});
+    analyser = audio.createAnalyser(); analyser.fftSize = 1024;
+    audio.createMediaStreamSource(s).connect(analyser);
+    data = new Float32Array(analyser.fftSize);
+    await audio.resume(); pakaiSentuh = false;
+  } catch(e) { analyser = null; pakaiSentuh = true; }
+}
+
+function suara(){
+  if (pakaiSentuh) return sentuh ? 1 : 0;
+  if (!analyser || performance.now() < bisuSampai) return 0;
+  analyser.getFloatTimeDomainData(data);
+  let s = 0; for (const v of data) s += v*v;
+  const rms = Math.sqrt(s / data.length);
+  return Math.max(0, Math.min(1, (rms - .012) * 5 * $('peka').value));
+}
+
+async function mulai(m){
+  mode = m;
+  await siapMik();
+  i = 0; nyawa = 3; waktu = 0; bola = 0; level = 0; kebal = 0;
+  dinding = W * 1.5; jalan = true;
+  $('menu').classList.add('hidden'); $('akhir').classList.add('hidden');
+  $('btnHome').classList.remove('hidden'); $('btnBantu').classList.remove('hidden');
+  tulis(pakaiSentuh ? 'Mikrofon tidak aktif. Tekan & tahan layar.' : 'Ayo bersuara: ' + MODE[m].teks[0] + '!', 3000);
+}
+function menu(){
+  jalan = false; if (window.speechSynthesis) speechSynthesis.cancel();
+  $('menu').classList.remove('hidden');
+  ['akhir','btnHome','btnBantu'].forEach(id => $(id).classList.add('hidden'));
+}
+function selesai(menang){
+  jalan = false;
+  $('judul').textContent = menang ? '🎉 Hebat!' : '😅 Coba Lagi';
+  $('info').textContent = `Lolos ${i} dari ${MODE[mode].teks.length} dinding · ${waktu.toFixed(1)} detik`;
+  $('akhir').classList.remove('hidden'); $('btnBantu').classList.add('hidden');
+}
+function tulis(t, ms){ pesan = t; pesanSampai = performance.now() + ms; }
+
+function bantu(){
+  if (window.Android) { // versi APK: pakai suara bawaan Android
+    bisuSampai = performance.now() + 1500;
+    return Android.ucap(MODE[mode].teks[i]);
+  }
+  if (!window.speechSynthesis) return tulis('Suara contoh tidak tersedia', 1500);
+  const u = new SpeechSynthesisUtterance(MODE[mode].teks[i]);
+  u.lang = 'id-ID'; u.rate = .8;
+  bisuSampai = performance.now() + 1500; // agar contoh suara tidak menggerakkan bola
+  speechSynthesis.cancel(); speechSynthesis.speak(u);
+}
+
+// ukuran arena
+const lantai = () => H * .74;
+const R = () => W * .085;
+const posY = t => lantai() - R() - t * (H * .5);
+const lubang = () => posY(MODE[mode].tinggi[i]);
+const celah = () => R() * 1.9; // setengah tinggi lubang
+
+function update(dt){
+  const v = suara();
+  level += (v - level) * Math.min(1, dt * 10);
+  if (!jalan) return;
+  waktu += dt;
+  bola += (level - bola) * Math.min(1, dt * 5);
+  const sebelum = dinding;
+  dinding -= W * .22 * dt;
+  const bx = W * .4;
+  if (sebelum > bx + R() && dinding <= bx + R()) {
+    if (Math.abs(posY(bola) - lubang()) > celah() - R()*.8) {
+      nyawa--; dinding = W * 1.3;
+      tulis(posY(bola) > lubang() ? 'Kurang keras! 📢' : 'Terlalu keras! 🤫', 1600);
+      if (navigator.vibrate) navigator.vibrate(150);
+      if (nyawa <= 0) selesai(false);
+    } else tulis('Bagus! 👍', 900);
+  }
+  if (jalan && dinding + W*.45 < bx - R()) {
+    i++;
+    if (i >= MODE[mode].teks.length) selesai(true);
+    else dinding = W * 1.15;
+  }
+}
+
+function teksTepi(t, px, py, ukuran, maks){
+  x.font = `bold ${ukuran}px "Comic Sans MS","Comic Neue",system-ui`;
+  x.textAlign = 'center'; x.textBaseline = 'middle'; x.lineJoin = 'round';
+  x.lineWidth = 6; x.strokeStyle = '#333'; x.strokeText(t, px, py, maks);
+  x.fillStyle = '#fff'; x.fillText(t, px, py, maks);
+}
+function lingkar(px, py, r, warna){ x.fillStyle = warna; x.beginPath(); x.arc(px,py,r,0,7); x.fill(); }
+
+function latar(){
+  const L = lantai(), geser = jalan ? waktu * W * .22 : 0;
+  const g = x.createLinearGradient(0,0,0,L); g.addColorStop(0,'#c3d3f0'); g.addColorStop(1,'#eef4fb');
+  x.fillStyle = g; x.fillRect(0,0,W,H);
+  x.fillStyle = '#6fb83f'; x.fillRect(0, L-H*.1, W, H*.04);
+  x.fillStyle = '#d9c3a5'; x.fillRect(0, L-H*.06, W, H*.06);
+  x.fillStyle = '#8a9099'; x.fillRect(0, L-H*.13, W, 8);
+  for (let p = -(geser % 60); p < W; p += 60) x.fillRect(p, L-H*.13, 8, H*.07);
+  x.fillStyle = '#55585e'; x.fillRect(0, L, W, H-L);
+  for (let k = -1; k < W/40 + 2; k++) {
+    x.fillStyle = k & 1 ? '#222' : '#ffcc1a';
+    x.fillRect(k*40 - (geser % 80), L-4, 40, 18);
+  }
+  x.fillStyle = '#fff';
+  for (let p = -(geser % 110); p < W; p += 110) x.fillRect(p, L+H*.1, 60, 6);
+}
+
+function tembok(){
+  const L = lantai(), cy = lubang(), h = celah(), w = W * .45, d = dinding;
+  x.fillStyle = '#9a6b47';
+  x.fillRect(d, 0, w, cy-h); x.fillRect(d, cy+h, w, Math.max(0, L+20 - (cy+h)));
+  x.strokeStyle = 'rgba(60,30,10,.25)'; x.lineWidth = 2;
+  for (let p = d+8; p < d+w; p += 14) {
+    x.beginPath(); x.moveTo(p,0); x.lineTo(p,cy-h); x.moveTo(p,cy+h); x.lineTo(p,L+20); x.stroke();
+  }
+  x.fillStyle = 'rgba(200,235,255,.45)'; x.fillRect(d, cy-h, w, h*2);
+  x.strokeStyle = '#fff'; x.lineWidth = 4; x.strokeRect(d, cy-h, w, h*2);
+  const atas = cy - h - 50;
+  teksTepi(MODE[mode].teks[i], d + w/2, atas > 130 ? atas : cy + h + 50, W*.16, w-12);
+}
+
+function gambarBola(){
+  const px = W*.4, py = posY(bola), r = R();
+  x.fillStyle = 'rgba(0,0,0,.3)'; x.beginPath(); x.ellipse(px, lantai()+H*.05, r*(1-bola*.4), r*.3, 0, 0, 7); x.fill();
+  lingkar(px, py, r, '#35b8ee');
+  x.save(); x.translate(px,py); x.rotate(jalan ? waktu*3 : 0);
+  x.fillStyle = '#e040b0'; x.beginPath(); x.arc(0,0,r,Math.PI/2,Math.PI*1.5); x.fill(); x.restore();
+  lingkar(px - r*.35, py - r*.4, r*.22, 'rgba(255,255,255,.7)');
+}
+
+function tokoh(){ // wajah kartun, mulutnya ikut suaramu
+  const r = W*.14, px = W - r - 14, py = H - r - 14;
+  lingkar(px, py+r*1.25, r, '#d63a3a');
+  lingkar(px, py, r*1.12, '#e8c56b');
+  lingkar(px, py+r*.12, r*.92, '#ffd9b8');
+  for (const s of [-1,1]) { lingkar(px+s*r*.34, py-r*.05, r*.15, '#fff'); lingkar(px+s*r*.34, py-r*.05, r*.08, '#245'); }
+  x.fillStyle = '#8a1f35'; x.beginPath(); x.ellipse(px, py+r*.5, r*.26, r*(.06 + level*.32), 0, 0, 7); x.fill();
+}
+
+function hud(){
+  const atas = H*.32, t = H*.38;
+  x.fillStyle = '#bbb'; x.fillRect(14, atas, 16, t);
+  x.fillStyle = '#22dd33'; x.fillRect(14, atas + t*(1-level), 16, t*level);
+  x.font = '24px system-ui'; x.textAlign = 'center'; x.fillText('🎤', 22, atas-20);
+  teksTepi('🎤 ' + waktu.toFixed(1), W/2, 40, 32);
+  x.font = '20px system-ui'; x.fillText('❤️'.repeat(Math.max(0,nyawa)), W/2, 76);
+  if (performance.now() < pesanSampai) teksTepi(pesan, W/2, H*.14, 22, W-30);
+}
+
+function loop(t){
+  const dt = Math.min(.05, (t - lalu)/1000 || 0); lalu = t;
+  update(dt);
+  latar();
+  if ($('menu').classList.contains('hidden')) {
+    if (i < MODE[mode].teks.length) tembok();
+    gambarBola(); tokoh(); hud();
+  }
+  requestAnimationFrame(loop);
+}
+requestAnimationFrame(loop);
+
+$('mNada').onclick = () => mulai('nada');
+$('mAngka').onclick = () => mulai('angka');
+$('ulang').onclick = () => mulai(mode);
+$('keMenu').onclick = $('btnHome').onclick = menu;
+$('btnBantu').onclick = bantu;
+cv.addEventListener('pointerdown', () => sentuh = true);
+['pointerup','pointercancel','pointerleave'].forEach(e => addEventListener(e, () => sentuh = false));
+</script>
+</body>
+</html>
