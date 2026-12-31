@@ -1,0 +1,143 @@
+name: Buat APK
+on:
+  push:
+    branches: [main, master]
+  workflow_dispatch:
+
+jobs:
+  apk:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: '8.7'
+
+      - name: Susun proyek Android
+        run: |
+          mkdir -p app/src/main/assets app/src/main/java/com/bolasuara/game
+          cp "$(ls *.html | head -n 1)" app/src/main/assets/index.html
+
+          cat > settings.gradle <<'X'
+          pluginManagement { repositories { google(); mavenCentral(); gradlePluginPortal() } }
+          dependencyResolutionManagement { repositories { google(); mavenCentral() } }
+          rootProject.name = "BolaSuara"
+          include ':app'
+          X
+
+          cat > build.gradle <<'X'
+          plugins { id 'com.android.application' version '8.5.2' apply false }
+          X
+
+          cat > app/build.gradle <<'X'
+          plugins { id 'com.android.application' }
+          android {
+              namespace 'com.bolas suara.game'
+              compileSdk 34
+              defaultConfig {
+                  applicationId 'com.bolas suara.game'
+                  minSdk 24
+                  targetSdk 34
+                  versionCode 1
+                  versionName '1.0'
+              }
+          }
+          X
+
+          cat > app/src/main/AndroidManifest.xml <<'X'
+          <manifest xmlns:android="http://schemas.android.com/apk/res/android">
+              <uses-permission android:name="android.permission.RECORD_AUDIO" />
+              <uses-permission android:name="android.permission.MODIFY_AUDIO_SETTINGS" />
+              <uses-permission android:name="android.permission.VIBRATE" />
+              <queries>
+                  <intent><action android:name="android.intent.action.TTS_SERVICE" /></intent>
+              </queries>
+              <application android:label="Bola Suara"
+                  android:icon="@android:drawable/ic_btn_speak_now"
+                  android:theme="@android:style/Theme.Material.NoActionBar">
+                  <activity android:name=".MainActivity"
+                      android:exported="true"
+                      android:screenOrientation="portrait">
+                      <intent-filter>
+                          <action android:name="android.intent.action.MAIN" />
+                          <category android:name="android.intent.category.LAUNCHER" />
+                      </intent-filter>
+                  </activity>
+              </application>
+          </manifest>
+          X
+
+          cat > app/src/main/java/com/bolasuara/game/MainActivity.java <<'X'
+          package com.bolasuara.game;
+
+          import android.Manifest;
+          import android.app.Activity;
+          import android.os.Bundle;
+          import android.speech.tts.TextToSpeech;
+          import android.webkit.*;
+          import java.io.IOException;
+          import java.util.Locale;
+
+          public class MainActivity extends Activity {
+              private static final String HOST = "appassets.androidplatform.net";
+              private WebView web;
+              private TextToSpeech tts;
+
+              @Override
+              protected void onCreate(Bundle b) {
+                  super.onCreate(b);
+                  requestPermissions(new String[]{Manifest.permission.RECORD_AUDIO}, 1);
+                  tts = new TextToSpeech(this, status -> {
+                      if (status == TextToSpeech.SUCCESS) tts.setLanguage(new Locale("id", "ID"));
+                  });
+                  web = new WebView(this);
+                  web.getSettings().setJavaScriptEnabled(true);
+                  web.getSettings().setMediaPlaybackRequiresUserGesture(false);
+                  web.addJavascriptInterface(this, "Android");
+                  web.setWebViewClient(new WebViewClient() {
+                      @Override
+                      public WebResourceResponse shouldInterceptRequest(WebView v, WebResourceRequest r) {
+                          if (!HOST.equals(r.getUrl().getHost())) return null;
+                          try {
+                              return new WebResourceResponse("text/html", "UTF-8", getAssets().open("index.html"));
+                          } catch (IOException e) {
+                              return null;
+                          }
+                      }
+                  });
+                  web.setWebChromeClient(new WebChromeClient() {
+                      @Override
+                      public void onPermissionRequest(PermissionRequest r) {
+                          r.grant(r.getResources());
+                      }
+                  });
+                  setContentView(web);
+                  web.loadUrl("https://" + HOST + "/index.html");
+              }
+
+              @JavascriptInterface
+              public void ucap(String teks) {
+                  tts.speak(teks, TextToSpeech.QUEUE_FLUSH, null, "ucap");
+              }
+
+              @Override
+              protected void onDestroy() {
+                  tts.shutdown();
+                  web.destroy();
+                  super.onDestroy();
+              }
+          }
+          X
+
+      - run: gradle assembleDebug --no-daemon
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: BolaSuara-apk
+          path: app/build/outputs/apk/debug/app-debug.apk
